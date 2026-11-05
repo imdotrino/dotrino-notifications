@@ -55,6 +55,7 @@ export function playDone ({ volume = RING_VOLUME, level = 'high' } = {}) {
   return play(url, volume)
 }
 
+/** @param {string} url @param {number} volume */
 function play (url, volume) {
   const a = new Audio(url)
   a.volume = Math.min(1, Math.max(0, volume))

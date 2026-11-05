@@ -25,6 +25,19 @@
  * 1) Controlador  ──  createNotifications(config)
  * ==========================================================================*/
 
+// Los tipos públicos viven en index.d.ts (es lo que ven las apps); aquí se usan los mismos, así
+// el .d.ts y el código no pueden contar dos cosas distintas.
+/** @typedef {import('./index.js').NotificationsConfig} NotificationsConfig */
+/** @typedef {import('./index.js').NotificationsController} NotificationsController */
+/** @typedef {import('./index.js').NotifyOptions} NotifyOptions */
+/** @typedef {import('./index.js').PushProvider} PushProvider */
+/** @typedef {import('./index.js').VaultPushProviderConfig} VaultPushProviderConfig */
+/** @typedef {import('./index.js').VaultPushProvider} VaultPushProvider */
+/** @typedef {import('./index.js').ShareReceiptsConfig} ShareReceiptsConfig */
+/** @typedef {import('./index.js').ShareReceiptEnvelope} ShareReceiptEnvelope */
+/** @typedef {import('./index.js').ShareReceipts} ShareReceipts */
+/** @typedef {import('./index.js').LocalizedText} LocalizedText */
+
 const LS_PREFIX = 'cc-notif:'
 
 const isBrowser = typeof window !== 'undefined'
@@ -34,12 +47,12 @@ function _supported () {
 }
 
 /**
- * @param {object} config
- * @param {string} config.storageKey   namespace por app (scope). Ej: 'eco', 'messenger'.
- * @param {Array}  config.categories   [{ key, label, hint?, default? }] (label/hint:
- *                                      string o { es, en }).
- * @param {boolean} [config.sound=true] incluir preferencia/toggle de sonido.
- * @param {object} [config.push]       provider de Web Push (ver createVaultPushProvider).
+ * @param {Partial<NotificationsConfig>} [config]
+ *   storageKey: namespace por app (scope). Ej: 'eco', 'messenger'.
+ *   categories: [{ key, label, hint?, default? }] (label/hint: string o { es, en }).
+ *   sound (true): incluir preferencia/toggle de sonido.
+ *   push: provider de Web Push (ver createVaultPushProvider).
+ * @returns {NotificationsController}
  */
 export function createNotifications (config = {}) {
   const storageKey = config.storageKey || 'default'
@@ -50,10 +63,12 @@ export function createNotifications (config = {}) {
   const LS_KEY = LS_PREFIX + storageKey
 
   // ----- preferencias (localStorage, por dispositivo) -----
+  /** @type {Record<string, boolean>} */
   const defaults = {}
   for (const c of categories) defaults[c.key] = c.default !== false
   if (hasSound) defaults.sound = true
 
+  /** @returns {Record<string, boolean>} */
   function _load () {
     try { return { ...defaults, ...JSON.parse(localStorage.getItem(LS_KEY) || '{}') } }
     catch { return { ...defaults } }
@@ -62,14 +77,17 @@ export function createNotifications (config = {}) {
   function _save () { try { localStorage.setItem(LS_KEY, JSON.stringify(prefs)) } catch (_) {} }
 
   // ----- suscriptores (re-render del Web Component, etc.) -----
+  /** @type {Set<() => void>} */
   const subs = new Set()
   function _emit () { for (const fn of subs) { try { fn() } catch (_) {} } }
 
   // ----- permiso -----
+  /** @returns {NotificationPermission | 'unsupported'} */
   function permission () {
     if (typeof Notification === 'undefined') return 'unsupported'
     return Notification.permission
   }
+  /** @returns {Promise<NotificationPermission | 'unsupported'>} */
   async function requestPermission () {
     if (typeof Notification === 'undefined') return 'unsupported'
     let p = Notification.permission
@@ -79,6 +97,7 @@ export function createNotifications (config = {}) {
   }
 
   // ----- disparo -----
+  /** @param {string | null} [key] */
   function shouldNotify (key) {
     if (key == null) return true
     return prefs[key] !== false
@@ -89,6 +108,8 @@ export function createNotifications (config = {}) {
    * activa. Usa el Service Worker (registration.showNotification) cuando está
    * disponible (mejor en móvil/PWA), si no `new Notification`. El sonido lo
    * controla la preferencia `sound` (silent del SO).
+   * @param {string | null} key
+   * @param {NotifyOptions} [opts]
    * @returns {Promise<Notification|null>}
    */
   async function notify (key, opts = {}) {
@@ -114,7 +135,9 @@ export function createNotifications (config = {}) {
   }
 
   // ----- API de prefs -----
+  /** @param {string} key */
   function get (key) { return prefs[key] }
+  /** @param {string} key @param {boolean} val */
   function set (key, val) {
     if (!(key in defaults)) return
     prefs[key] = !!val
@@ -122,6 +145,7 @@ export function createNotifications (config = {}) {
     _emit()
   }
 
+  /** @type {NotificationsController & { _emit: () => void }} */
   const ctrl = {
     storageKey,
     categories,
@@ -135,6 +159,7 @@ export function createNotifications (config = {}) {
     get,
     set,
     get soundEnabled () { return hasSound && prefs.sound !== false },
+    /** @param {() => void} fn */
     subscribe (fn) { subs.add(fn); return () => subs.delete(fn) },
     _emit,
     push: null,
@@ -166,10 +191,11 @@ export function createNotifications (config = {}) {
  * app cerrada; la subscription se liga a la MISMA pubkey del vault usada en
  * identify, con un sobre firmado por el vault. El SW de la PWA muestra el aviso.
  *
- * @param {object} cfg
- * @param {object|function} cfg.proxyClient  cliente proxy (o getter) con enablePush/disablePush.
- * @param {object|function} cfg.identity     instancia Identity (o getter async) del vault.
- * @param {string} cfg.storageKey            namespace del flag local (por app).
+ * @param {Partial<VaultPushProviderConfig>} [cfg]
+ *   proxyClient: cliente proxy (o getter) con enablePush/disablePush.
+ *   identity: instancia Identity (o getter async) del vault.
+ *   storageKey: namespace del flag local (por app).
+ * @returns {VaultPushProvider}
  */
 export function createVaultPushProvider ({ proxyClient, identity, storageKey = 'default' } = {}) {
   const LS_KEY = 'cc-push:' + storageKey
@@ -189,7 +215,7 @@ export function createVaultPushProvider ({ proxyClient, identity, storageKey = '
     const id = await getId()
     const publicKey = id && id.me && id.me.publickey
     if (!id || !publicKey) throw new Error('identity vault not available')
-    return { publicKey, sign: (d) => id.signData(d) }
+    return { publicKey, sign: (/** @type {object} */ d) => id.signData(d) }
   }
 
   async function enable () {
@@ -204,7 +230,7 @@ export function createVaultPushProvider ({ proxyClient, identity, storageKey = '
       _enabled = true
       try { localStorage.setItem(LS_KEY, '1') } catch (_) {}
       return true
-    } catch (e) { _error = (e && e.message) || String(e); return false }
+    } catch (e) { _error = /** @type {Error} */ (e)?.message || String(e); return false }
     finally { _busy = false }
   }
 
@@ -218,7 +244,7 @@ export function createVaultPushProvider ({ proxyClient, identity, storageKey = '
       _enabled = false
       try { localStorage.removeItem(LS_KEY) } catch (_) {}
       return true
-    } catch (e) { _error = (e && e.message) || String(e); return false }
+    } catch (e) { _error = /** @type {Error} */ (e)?.message || String(e); return false }
     finally { _busy = false }
   }
 
@@ -229,7 +255,7 @@ export function createVaultPushProvider ({ proxyClient, identity, storageKey = '
     try {
       const { publicKey, sign } = await _vault()
       await getProxy().enablePush({ publicKey, sign })
-    } catch (e) { console.warn('[cc-notif] ensureSubscribed failed:', (e && e.message) || e) }
+    } catch (e) { console.warn('[cc-notif] ensureSubscribed failed:', /** @type {Error} */ (e)?.message || e) }
   }
 
   return {
@@ -283,17 +309,18 @@ const LS_THROTTLE = 'cc-receipt:'  // namespace del anti-spam por contenido
 const RECEIPT_I18N = {
   es: {
     openedTitle: 'Abrieron tu contenido',
-    openedBodyNamed: (name, nick) => nick ? `Abrieron «${name}» · ${nick}` : `Abrieron «${name}»`,
-    openedBodyAnon: (nick) => nick ? `${nick} abrió lo que compartiste` : 'Alguien abrió lo que compartiste',
+    openedBodyNamed: (/** @type {string} */ name, /** @type {string | null} */ nick) => nick ? `Abrieron «${name}» · ${nick}` : `Abrieron «${name}»`,
+    openedBodyAnon: (/** @type {string | null} */ nick) => nick ? `${nick} abrió lo que compartiste` : 'Alguien abrió lo que compartiste',
   },
   en: {
     openedTitle: 'Your content was opened',
-    openedBodyNamed: (name, nick) => nick ? `“${name}” opened · ${nick}` : `“${name}” opened`,
-    openedBodyAnon: (nick) => nick ? `${nick} opened what you shared` : 'Someone opened what you shared',
+    openedBodyNamed: (/** @type {string} */ name, /** @type {string | null} */ nick) => nick ? `“${name}” opened · ${nick}` : `“${name}” opened`,
+    openedBodyAnon: (/** @type {string | null} */ nick) => nick ? `${nick} opened what you shared` : 'Someone opened what you shared',
   },
 }
 
 // Idioma efectivo: 'es'/'en' si se pide así; 'auto' (o nada) sigue al navegador.
+/** @param {string | null | undefined} lang @returns {'es' | 'en'} */
 function _resolveLang (lang) {
   const a = (lang || 'auto').toLowerCase()
   if (a === 'es' || a === 'en') return a
@@ -304,19 +331,20 @@ function _resolveLang (lang) {
 /**
  * Crea el motor de acuses de apertura (data-agnostic, sin framework).
  *
- * @param {object} cfg
- * @param {object|function} cfg.proxyClient  cliente proxy del ecosistema (o getter).
+ * @param {Partial<ShareReceiptsConfig>} [cfg]
+ *   proxyClient:  cliente proxy del ecosistema (o getter).
  *        Debe exponer `on('message', (from, payload, meta) => …)` y
  *        `sendSealed(pk, payload)` — o sea `@dotrino/proxy-client` >= 0.20.0.
- * @param {object|function} cfg.identity     instancia Identity del vault (o getter async).
- * @param {object} cfg.notifications         controlador de createNotifications(...) (para notify/prefs).
- * @param {string} [cfg.category='shareOpened']  categoría de prefs a respetar/disparar.
- * @param {(env:object)=>(object|null)} [cfg.render]  override del contenido: recibe el sobre
+ *   identity:     instancia Identity del vault (o getter async).
+ *   notifications:         controlador de createNotifications(...) (para notify/prefs).
+ *   category ('shareOpened'):  categoría de prefs a respetar/disparar.
+ *   render:  override del contenido: recibe el sobre
  *        y devuelve { title, body, ...NotifyOptions } o null para ignorar. Si no se pasa,
  *        usa el render por defecto (mismo contenido en toda app), bilingüe es/en.
- * @param {string} [cfg.lang='auto']         idioma del render por defecto.
- * @param {number} [cfg.throttleMs=86400000] ventana anti-spam por contenido (default 24h).
- * @param {(url:string,env:object)=>void} [cfg.onOpen]  override del click (default: navegar a url).
+ *   lang ('auto'):         idioma del render por defecto.
+ *   throttleMs (86400000): ventana anti-spam por contenido (default 24h).
+ *   onOpen:  override del click (default: navegar a url).
+ * @returns {ShareReceipts}
  */
 export function createShareReceipts (cfg = {}) {
   const getProxy = typeof cfg.proxyClient === 'function' ? cfg.proxyClient : () => cfg.proxyClient
@@ -329,8 +357,9 @@ export function createShareReceipts (cfg = {}) {
   const onReceipt = typeof cfg.onReceipt === 'function' ? cfg.onReceipt : null
   const onOpen = typeof cfg.onOpen === 'function'
     ? cfg.onOpen
-    : (url) => { try { if (isBrowser && url) location.assign(url) } catch (_) {} }
+    : (/** @type {string} */ url) => { try { if (isBrowser && url) location.assign(url) } catch (_) {} }
 
+  /** @type {(() => void) | null} */
   let _off = null
   const _seen = new Set()   // dedup de acuses entrantes (from|url|ts)
 
@@ -346,7 +375,9 @@ export function createShareReceipts (cfg = {}) {
   // CONSULTAR y MARCAR son dos cosas distintas, y antes eran una sola: se marcaba al
   // preguntar, así que un acuse que NO llegó a salir dejaba el sitio quemado 24 h. Ahora
   // solo se marca lo que se mandó de verdad.
+  /** @param {string} toPubkey @param {string} url */
   function _throttleKey (toPubkey, url) { return LS_THROTTLE + _hash(toPubkey + '|' + url) }
+  /** @param {string} toPubkey @param {string} url */
   function _throttled (toPubkey, url) {
     // Por el ALMACÉN, no por `window`: así la ventana también se respeta fuera del
     // navegador (un runner de pruebas, un bot), donde antes se ignoraba en silencio.
@@ -356,12 +387,14 @@ export function createShareReceipts (cfg = {}) {
       return Date.now() - last < throttleMs
     } catch (_) { return false }
   }
+  /** @param {string} toPubkey @param {string} url */
   function _markSent (toPubkey, url) {
     if (throttleMs <= 0 || typeof localStorage === 'undefined') return
     try { localStorage.setItem(_throttleKey(toPubkey, url), String(Date.now())) } catch (_) {}
   }
 
   // Hash corto y estable (djb2) para no guardar la URL completa en la clave.
+  /** @param {string} s */
   function _hash (s) {
     let h = 5381
     for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0
@@ -385,6 +418,7 @@ export function createShareReceipts (cfg = {}) {
    *   actualice), `encpub-unverified` (llegó una llave que esa identidad no firmó),
    *   `no-encpub-support` (el proxio es viejo), `no-sealed-transport` (la app cableó un
    *   cliente sin `sendSealed`).
+   * @param {{ toPubkey?: string, url?: string, kind?: string, name?: string }} [o]
    */
   async function report ({ toPubkey, url, kind = 'opened', name } = {}) {
     if (!toPubkey || !url) return false
@@ -392,6 +426,7 @@ export function createShareReceipts (cfg = {}) {
     if (mine && mine === toPubkey) return false           // no avisarme a mí mismo
     if (_throttled(toPubkey, url)) return false
     // Decisión del ecosistema: identificar SIEMPRE al que abre.
+    /** @type {ShareReceiptEnvelope['from']} */
     let from = { pubkey: mine || null, nick: null }
     try {
       const id = await getId()
@@ -414,8 +449,9 @@ export function createShareReceipts (cfg = {}) {
       // Por `code`, nunca por la frase: «el otro no ha anunciado llave» se arregla
       // actualizando el otro lado, y «se cayó la red» esperando. Verlos iguales manda a
       // quien depura al camino equivocado (CONVENCIONES §8.1).
-      console.warn('[cc-notif] could not seal the receipt (' + ((e && e.code) || 'no code') +
-        '): it is not sent in clear —', (e && e.message) || e)
+      const err = /** @type {Error & { code?: string }} */ (e)
+      console.warn('[cc-notif] could not seal the receipt (' + (err?.code || 'no code') +
+        '): it is not sent in clear —', err?.message || err)
       throw e
     }
     _markSent(toPubkey, url)
@@ -424,6 +460,7 @@ export function createShareReceipts (cfg = {}) {
 
   // Construye {title, body, ...} por defecto a partir del sobre (mismo contenido
   // en toda app). La app puede sobreescribirlo con cfg.render.
+  /** @param {ShareReceiptEnvelope} env @returns {NotifyOptions & { body: string }} */
   function _defaultRender (env) {
     const t = RECEIPT_I18N[_resolveLang(lang)]
     const nick = env.from && env.from.nick
@@ -432,6 +469,7 @@ export function createShareReceipts (cfg = {}) {
     return { title, body }
   }
 
+  /** @param {any} env  lo que llegó sellado por el proxio: se mira la marca antes de usarlo */
   function _handle (env) {
     if (!env || env[RECEIPT_TAG] !== RECEIPT_VERSION || !env.url) return
     const key = `${(env.from && env.from.pubkey) || ''}|${env.url}|${env.ts || ''}`
@@ -468,7 +506,7 @@ export function createShareReceipts (cfg = {}) {
     if (_off) return
     const proxy = getProxy()
     if (!proxy || typeof proxy.on !== 'function') return
-    _off = proxy.on('message', (_from, payload, meta) => {
+    _off = proxy.on('message', (/** @type {string} */ _from, /** @type {unknown} */ payload, /** @type {{ sealed?: boolean } | undefined} */ meta) => {
       if (!meta || meta.sealed !== true) { _dropUnsealed(); return }
       const env = (typeof payload === 'object' && payload) ? payload : _tryParse(payload)
       _handle(env)
@@ -487,6 +525,7 @@ export function createShareReceipts (cfg = {}) {
     }
   }
 
+  /** @param {unknown} s */
   function _tryParse (s) {
     if (typeof s !== 'string') return null
     try { return JSON.parse(s) } catch (_) { return null }
@@ -511,11 +550,13 @@ export function createShareReceipts (cfg = {}) {
  * enlace desempaqueta la pubkey del autor y le manda el acuse.
  * --------------------------------------------------------------------------*/
 
+/** @param {string} str */
 function _b64urlEncode (str) {
   const bytes = new TextEncoder().encode(str);
   let bin = ''; for (const b of bytes) bin += String.fromCharCode(b);
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
+/** @param {string} s */
 function _b64urlDecode (s) {
   const b64 = s.replace(/-/g, '+').replace(/_/g, '/');
   const bin = atob(b64);
@@ -524,9 +565,17 @@ function _b64urlDecode (s) {
   return new TextDecoder().decode(bytes);
 }
 
-/** Empaqueta una pubkey (JWK string del vault) para un enlace: base64url exacto. */
+/**
+ * Empaqueta una pubkey (JWK string del vault) para un enlace: base64url exacto.
+ * @param {string} pubkey
+ * @returns {string}
+ */
 export function packPubkey (pubkey) { return _b64urlEncode(String(pubkey)); }
-/** Desempaqueta la pubkey de un token de enlace. Devuelve null si es inválido. */
+/**
+ * Desempaqueta la pubkey de un token de enlace. Devuelve null si es inválido.
+ * @param {string} token
+ * @returns {string | null}
+ */
 export function unpackPubkey (token) { try { return _b64urlDecode(String(token)); } catch (_) { return null; } }
 
 /* ============================================================================
@@ -642,6 +691,7 @@ const STYLE = `
   .switch.on .knob { transform: translateX(20px); }
 `
 
+/** @param {LocalizedText | null | undefined} v @param {'es' | 'en'} lang */
 function _txt (v, lang) {
   if (v == null) return ''
   if (typeof v === 'string') return v
@@ -650,7 +700,7 @@ function _txt (v, lang) {
 
 // Fallback fuera del navegador (SSR / tests Node): permite importar el módulo
 // sin DOM. El custom element solo se registra en navegador (ver más abajo).
-const _HTMLElement = (typeof HTMLElement !== 'undefined') ? HTMLElement : class {}
+const _HTMLElement = /** @type {typeof HTMLElement} */ ((typeof HTMLElement !== 'undefined') ? HTMLElement : class {})
 
 class DotrinoNotifications extends _HTMLElement {
   static get observedAttributes () { return ['modal', 'heading', 'lang'] }
@@ -658,11 +708,14 @@ class DotrinoNotifications extends _HTMLElement {
   constructor () {
     super()
     this.attachShadow({ mode: 'open' })
+    /** @type {NotificationsController | null} */
     this._ctrl = null
+    /** @type {(() => void) | null} */
     this._unsub = null
     this._onClick = this._onClick.bind(this)
   }
 
+  /** @param {NotificationsController | null} c */
   set controller (c) {
     if (this._unsub) { this._unsub(); this._unsub = null }
     this._ctrl = c || null
@@ -671,6 +724,7 @@ class DotrinoNotifications extends _HTMLElement {
     }
     this._render()
   }
+  /** @returns {NotificationsController | null} */
   get controller () { return this._ctrl }
 
   connectedCallback () { this._render() }
@@ -679,20 +733,23 @@ class DotrinoNotifications extends _HTMLElement {
 
   _lang () { return _resolveLang(this.getAttribute('lang')) }
 
+  /** @param {unknown} s */
   _esc (s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, c => (
-      { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+      /** @type {Record<string, string>} */ ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]
     ))
   }
 
+  /** @param {string} type @param {object} detail */
   _emit (type, detail) {
     this.dispatchEvent(new CustomEvent(type, { detail, bubbles: true, composed: true }))
   }
 
+  /** @param {MouseEvent} e */
   async _onClick (e) {
     const c = this._ctrl
     if (!c) return
-    const t = e.target.closest('button[data-act]')
+    const t = /** @type {Element} */ (e.target).closest('button[data-act]')
     if (!t) {
       // Click en el backdrop (solo modal): cerrar si fue directo sobre .wrap.
       if (this.hasAttribute('modal') && e.target === e.currentTarget) this._emit('cc-notif-close', {})
@@ -705,7 +762,7 @@ class DotrinoNotifications extends _HTMLElement {
       this._emit('cc-notif-permission', { permission: p })
     }
     else if (act === 'toggle') {
-      const key = t.getAttribute('data-key')
+      const key = /** @type {string} */ (t.getAttribute('data-key'))  // todo toggle lo lleva
       const val = !c.get(key)
       c.set(key, val)
       this._emit('cc-notif-change', { key, value: val })
@@ -718,13 +775,17 @@ class DotrinoNotifications extends _HTMLElement {
     }
   }
 
+  /**
+   * @param {boolean} on
+   * @param {{ key?: string, act?: string, disabled?: boolean }} [o]
+   */
   _switch (on, { key, act, disabled } = {}) {
     const attrs = `data-act="${act}"${key ? ` data-key="${this._esc(key)}"` : ''}${disabled ? ' disabled' : ''}`
     return `<button type="button" class="switch${on ? ' on' : ''}" role="switch" aria-checked="${on ? 'true' : 'false'}" ${attrs}><span class="knob"></span></button>`
   }
 
   _render () {
-    const sr = this.shadowRoot
+    const sr = /** @type {ShadowRoot} */ (this.shadowRoot)  // abierta en el constructor
     const c = this._ctrl
     const lang = this._lang()
     const t = I18N[lang]
@@ -800,7 +861,8 @@ class DotrinoNotifications extends _HTMLElement {
 
     // Un solo listener en .wrap: los botones se resuelven por data-act; el click
     // directo en el backdrop (e.target === .wrap) cierra (solo en modal).
-    sr.querySelector('.wrap').addEventListener('click', this._onClick)
+    const wrap = /** @type {HTMLElement} */ (sr.querySelector('.wrap'))
+    wrap.addEventListener('click', this._onClick)
   }
 }
 
