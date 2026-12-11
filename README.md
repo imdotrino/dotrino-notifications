@@ -23,6 +23,12 @@ que `dotrino-support` / `dotrino-profile` / `dotrino-nav`).
 
 ## Instalar
 
+Los paquetes `@dotrino/*` no están en npmjs: salen del registro de Dotrino. Díselo a npm una vez por máquina:
+
+```bash
+npm config set @dotrino:registry https://dotrino-deps.s3.amazonaws.com/npm/
+```
+
 ```bash
 npm i @dotrino/notifications
 ```
