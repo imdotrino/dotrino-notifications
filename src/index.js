@@ -215,7 +215,9 @@ export function createVaultPushProvider ({ proxyClient, identity, storageKey = '
     const id = await getId()
     const publicKey = id && id.me && id.me.publickey
     if (!id || !publicKey) throw new Error('identity vault not available')
-    return { publicKey, sign: (/** @type {object} */ d) => id.signData(d) }
+    // Qué cuenta de este navegador es (id local): el timbre la devuelve y la app sabe cuál mirar.
+    const account = typeof id.currentProfile === 'function' ? (await id.currentProfile())?.id : undefined
+    return { publicKey, account, sign: (/** @type {object} */ d) => id.signData(d) }
   }
 
   async function enable () {
@@ -225,8 +227,8 @@ export function createVaultPushProvider ({ proxyClient, identity, storageKey = '
     try {
       const perm = await Notification.requestPermission()
       if (perm !== 'granted') { _error = 'Permiso de notificaciones denegado'; return false }
-      const { publicKey, sign } = await _vault()
-      await getProxy().enablePush({ publicKey, sign })
+      const { publicKey, sign, account } = await _vault()
+      await getProxy().enablePush({ publicKey, sign, ...(account ? { account } : {}) })
       _enabled = true
       try { localStorage.setItem(LS_KEY, '1') } catch (_) {}
       return true
@@ -253,8 +255,8 @@ export function createVaultPushProvider ({ proxyClient, identity, storageKey = '
   async function ensureSubscribed () {
     if (!_enabled || !supported() || Notification.permission !== 'granted') return
     try {
-      const { publicKey, sign } = await _vault()
-      await getProxy().enablePush({ publicKey, sign })
+      const { publicKey, sign, account } = await _vault()
+      await getProxy().enablePush({ publicKey, sign, ...(account ? { account } : {}) })
     } catch (e) { console.warn('[cc-notif] ensureSubscribed failed:', /** @type {Error} */ (e)?.message || e) }
   }
 
